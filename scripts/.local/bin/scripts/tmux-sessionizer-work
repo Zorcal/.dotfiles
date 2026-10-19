@@ -1,31 +1,42 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
 selected=$(
-    find ~/Work -mindepth 1 -maxdepth 2 -type d \
-        -exec test -e '{}/.git' ';' -print |
-    fzf
+  find ~/Work -mindepth 1 -maxdepth 2 -type d \
+    -exec test -e '{}/.git' ';' -print |
+  while IFS= read -r dir; do
+    # Skip repository roots that also contain a main worktree
+    if [[ -d "$dir/main" ]]; then
+      continue
+    fi
+
+    echo "$dir"
+  done |
+  fzf
 )
 
-if [[ -z $selected ]]; then
-    exit 0
+if [[ -z "$selected" ]]; then
+  exit 0
 fi
 
 parent=$(basename "$(dirname "$selected")")
 selected_name=$(basename "$selected")
-if [[ $parent != Work ]]; then
-    selected_name="${parent}_${selected_name}"
+
+if [[ "$parent" != "Work" ]]; then
+  selected_name="${parent}_${selected_name}"
 fi
-selected_name=${selected_name//./_}
 
-tmux_running=$(pgrep tmux)
+selected_name="${selected_name//./_}"
 
-if [[ -z $TMUX ]] && [[ -z $tmux_running ]]; then
-    tmux new-session -s "$selected_name" -c "$selected"
-    exit 0
+tmux_running=$(pgrep tmux || true)
+
+if [[ -z "${TMUX:-}" ]] && [[ -z "$tmux_running" ]]; then
+  tmux new-session -s "$selected_name" -c "$selected"
+  exit 0
 fi
 
 if ! tmux has-session -t="$selected_name" 2>/dev/null; then
-    tmux new-session -ds "$selected_name" -c "$selected"
+  tmux new-session -ds "$selected_name" -c "$selected"
 fi
 
 tmux switch-client -t "$selected_name"

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  echo "Usage: bootstrapgitrepo <repo-url> [directory]"
+  exit 1
+fi
+
+repo_url="$1"
+
+# Derive directory name from repository URL
+repo_name="${repo_url##*/}"
+repo_name="${repo_name%.git}"
+
+# Allow overriding the destination directory
+dir="${2:-$repo_name}"
+
+if [[ -e "$dir" ]]; then
+  echo "Directory already exists: $dir"
+  exit 1
+fi
+
+# Create project directory
+mkdir -p "$dir"
+cd "$dir"
+
+echo "Cloning $repo_url..."
+git clone --bare "$repo_url" .bare
+
+# Configure remote-tracking branches for future worktrees
+git -C .bare config remote.origin.fetch \
+  '+refs/heads/*:refs/remotes/origin/*'
+
+git -C .bare fetch origin
+
+# Determine default branch
+default_branch="$(
+  git -C .bare symbolic-ref --quiet --short HEAD
+)"
+
+echo "Creating worktree for $default_branch..."
+
+# Create worktree alongside .bare, not inside it
+git -C .bare worktree add "../$default_branch" "$default_branch"
+
+echo ""
+echo "Repository bootstrapped successfully."
+echo "Location: $(pwd)"
+echo "Default branch: $default_branch"
+echo ""
+echo "Worktrees:"
+git -C .bare worktree list
