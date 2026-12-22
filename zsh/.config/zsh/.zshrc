@@ -18,3 +18,5 @@ fpath=(/Users/johanronkko/.docker/completions $fpath)
 autoload -Uz compinit
 (( ${+_comps[docker]} )) || compinit
 # End of Docker CLI completions
+
+export NODE_AUTH_TOKEN="$(security find-generic-password -s npm-pkg-github -w)"
