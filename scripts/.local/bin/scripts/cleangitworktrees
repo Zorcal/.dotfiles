@@ -19,7 +19,9 @@ while IFS= read -r line; do
   worktrees+=("$line")
 done < <(
   git worktree list --porcelain | awk '
-    /^worktree / { wt=$2 }
+    /^worktree / {
+      wt=substr($0, 10)
+    }
     /^branch / {
       br=$2
       sub("refs/heads/","",br)
@@ -43,8 +45,8 @@ for entry in "${worktrees[@]}"; do
   wt="${entry%%|*}"
   br="${entry##*|}"
 
-  # Skip current directory
-  if [[ "$wt" == "$current_dir" ]]; then
+  # Skip current worktree
+  if [[ "$current_dir" == "$wt" || "$current_dir" == "$wt/"* ]]; then
     continue
   fi
 
@@ -64,7 +66,7 @@ fi
 # TARGET MODE (fzf selection)
 if $TARGET_MODE; then
   if ! command -v fzf >/dev/null 2>&1; then
-    echo "fzf is required for --target mode."
+    echo "fzf is required for --target mode." >&2
     exit 1
   fi
 
@@ -72,7 +74,7 @@ if $TARGET_MODE; then
     printf "%s\n" "${candidates[@]}" |
     sed 's/|/  →  /' |
     fzf --prompt="Select worktree to clean: "
-  )
+  ) || exit 0
 
   [[ -z "$selected" ]] && exit 0
 
@@ -81,27 +83,90 @@ if $TARGET_MODE; then
   candidates=("$selected")
 fi
 
+# Cleanup counters
+removed=0
+failed=0
+warnings=0
+
 # Cleanup
 for entry in "${candidates[@]}"; do
   wt="${entry%%|*}"
   br="${entry##*|}"
 
+  echo ""
+  echo "Processing worktree: $wt (branch: $br)"
+
   # Kill tmux session if it exists
   tmux_session_name=$(basename "$wt" | tr . _)
+
   if command -v tmux >/dev/null 2>&1; then
     if tmux has-session -t="$tmux_session_name" 2>/dev/null; then
       echo "Killing tmux session: $tmux_session_name"
-      tmux kill-session -t "$tmux_session_name"
+
+      if ! tmux kill-session -t="$tmux_session_name"; then
+        echo "Warning: Failed to kill tmux session." >&2
+        warnings=$((warnings + 1))
+      fi
     fi
   fi
 
-  echo "Removing worktree: $wt (branch: $br)"
-  git worktree remove --force "$wt"
+  # Remove worktree or prune stale registration
+  if [[ ! -e "$wt/.git" ]]; then
+    echo "Warning: Missing .git, pruning stale worktrees." >&2
 
+    if ! git worktree prune --expire now; then
+      echo "Warning: Failed to prune worktrees." >&2
+      failed=$((failed + 1))
+      continue
+    fi
+
+    # Verify that the worktree is no longer registered
+    if ! registered_worktrees=$(git worktree list --porcelain); then
+      echo "Warning: Failed to verify worktree registration." >&2
+      failed=$((failed + 1))
+      continue
+    fi
+
+    if grep -Fxq "worktree $wt" <<< "$registered_worktrees"; then
+      echo "Warning: Worktree still registered, skipping." >&2
+      failed=$((failed + 1))
+      continue
+    fi
+
+    echo "Stale worktree registration removed."
+
+  else
+    echo "Removing worktree: $wt"
+
+    if ! git worktree remove --force "$wt"; then
+      echo "Warning: Failed to remove worktree, skipping." >&2
+      failed=$((failed + 1))
+      continue
+    fi
+  fi
+
+  # Only delete branch after successful removal or pruning
   if git show-ref --verify --quiet "refs/heads/$br"; then
     echo "Deleting branch: $br"
-    git branch -D "$br"
+
+    if ! git branch -D "$br"; then
+      echo "Warning: Failed to delete branch: $br" >&2
+      failed=$((failed + 1))
+      continue
+    fi
   fi
+
+  removed=$((removed + 1))
+  echo "Successfully cleaned: $br"
 done
 
+# Summary
+echo ""
+echo "=============================="
 echo "Cleanup complete."
+echo "  Cleaned:  $removed"
+echo "  Failed:   $failed"
+echo "  Warnings: $warnings"
+echo "=============================="
+
+exit 0
