@@ -40,4 +40,4 @@
     # Amend staged changes to previous commit.
     amend = commit --amend --no-edit --no-verify
 [pager]
-	diff = diffnav
+	diff = tuicr --stdin

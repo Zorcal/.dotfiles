@@ -1,0 +1,20 @@
+# Wrap long lines instead of cutting them off.
+wrap = true
+
+# Keep wrapped lines to the right of the line numbers.
+wrap_style = "gutter"
+
+# Show one file at a time, so scrolling stops at the end of the file.
+single_file_view = true
+
+# Move between panels like in Neovim.
+[keys.normal]
+"<C-w>h" = "focus-left"
+"<C-w>j" = "focus-down"
+"<C-w>k" = "focus-up"
+"<C-w>l" = "focus-right"
+
+# In the file list, j and k go from file to file and show each one in the diff.
+[keys.file-tree]
+"j" = "next-file"
+"k" = "prev-file"
