@@ -129,16 +129,48 @@ function M.open_work_project()
   pick_session("Open work project", dirs, work_session_name)
 end
 
--- Runs git in dir and returns what it prints. Fails with git's own message.
-local function git(dir, ...)
-  local result, err = rex.exec({ "git", "-C", dir, ... }, {
+-- Runs a command and returns what it prints, or nil and a message if it fails.
+local function run(argv)
+  local result, err = rex.exec(argv, {
     timeout = 20,
     env = { GIT_TERMINAL_PROMPT = "0" },
   })
-  if result == nil then error(err, 0) end
-  if result.timed_out then error("git took too long", 0) end
-  if not result.ok then error(result.stderr, 0) end
+  if result == nil then return nil, err end
+  if result.timed_out then return nil, argv[1] .. " took too long" end
+  if not result.ok then return nil, result.stderr end
   return result.stdout
+end
+
+-- Runs git in dir and returns what it prints. Fails with git's own message.
+local function git(dir, ...)
+  local output, err = run({ "git", "-C", dir, ... })
+  if output == nil then error(err, 0) end
+  return output
+end
+
+-- Returns the bare repos in ~/Work, which have their worktrees next to them.
+local function work_repos()
+  return find_dirs({
+    "find", WORK, "-mindepth", "2", "-maxdepth", "2", "-type", "d",
+    "(", "-name", ".bare", "-o", "-name", "?*.git", ")", "-print",
+  })
+end
+
+-- Returns repo's worktrees whose folder still exists, each with its dir and,
+-- unless it's detached, its branch.
+local function list_worktrees(repo)
+  local worktrees = {}
+  for line in git(repo, "worktree", "list", "--porcelain"):gmatch("[^\n]+") do
+    local dir = line:match("^worktree (.+)$")
+    if dir ~= nil then
+      worktrees[#worktrees + 1] = { dir = dir }
+    elseif line:find("^branch ") then
+      worktrees[#worktrees].branch = line:match("^branch refs/heads/(.+)$")
+    elseif line == "bare" or line:find("^prunable") then
+      worktrees[#worktrees] = nil
+    end
+  end
+  return worktrees
 end
 
 -- Returns whether repo has a ref, such as refs/heads/main.
@@ -149,13 +181,9 @@ end
 
 -- Returns the folder where branch is checked out, or nil.
 local function find_worktree(repo, branch)
-  local dir, found
-  for line in git(repo, "worktree", "list", "--porcelain"):gmatch("[^\n]+") do
-    dir = line:match("^worktree (.+)$") or dir
-    if line == "branch refs/heads/" .. branch then found = dir end
-    if line:find("^prunable") and found == dir then found = nil end -- folder is gone
+  for _, worktree in ipairs(list_worktrees(repo)) do
+    if worktree.branch == branch then return worktree.dir end
   end
-  return found
 end
 
 -- Asks for a repo in ~/Work and a branch, then opens the branch's worktree in its
@@ -163,10 +191,7 @@ end
 -- on origin, or else as a new branch from origin's latest default branch.
 function M.new_worktree()
   local items = {}
-  for _, repo in ipairs(find_dirs({
-    "find", WORK, "-mindepth", "2", "-maxdepth", "2", "-type", "d",
-    "(", "-name", ".bare", "-o", "-name", "?*.git", ")", "-print",
-  })) do
+  for _, repo in ipairs(work_repos()) do
     local project = repo:match("^(.*)/[^/]+$")
     items[#items + 1] = {
       id = repo,
@@ -206,6 +231,99 @@ function M.new_worktree()
     end
   end
   open_session(work_session_name(dir), dir)
+end
+
+-- Describes the work that removing a worktree would lose, or returns nil if it's
+-- all on a remote. A worktree that can't be checked counts as having work.
+local function unsaved_work(dir)
+  local status, status_err = run({ "git", "-C", dir, "status", "--porcelain" })
+  if status == nil then return status_err end
+  local count, count_err = run({
+    "git", "-C", dir, "rev-list", "--count", "HEAD", "--not", "--remotes",
+  })
+  if count == nil then return count_err end
+
+  local work = {}
+  local _, uncommitted = status:gsub("\n", "")
+  local unpushed = tonumber(count)
+  if uncommitted > 0 then work[#work + 1] = uncommitted .. " uncommitted" end
+  if unpushed ~= 0 then work[#work + 1] = unpushed .. " unpushed" end
+  return work[1] and table.concat(work, ", ")
+end
+
+-- Closes a worktree's session, moves its folder to the Trash and deletes its
+-- branch. The Trash is instant, while deleting node_modules can take longer than
+-- the 30 seconds an action gets. Returns a message if something fails.
+local function remove_worktree(worktree)
+  local session_id = open_sessions()[worktree.name]
+  if session_id ~= nil then
+    local _, attach_err = rex.call("session.attach", { session_id = session_id })
+    if attach_err ~= nil then return attach_err end
+    local _, destroy_err = rex.call("session.destroy", { session_id = session_id })
+    if destroy_err ~= nil then return destroy_err end
+  end
+
+  local steps = {
+    { "/usr/bin/trash", worktree.dir },
+    { "git", "-C", worktree.repo, "worktree", "remove", worktree.dir },
+  }
+  if worktree.branch ~= nil then
+    steps[#steps + 1] = { "git", "-C", worktree.repo, "branch", "-D", worktree.branch }
+  end
+  for _, argv in ipairs(steps) do
+    local output, err = run(argv)
+    if output == nil then return err end
+  end
+end
+
+-- Lets you pick worktrees in ~/Work to remove. Keeps any with uncommitted or
+-- unpushed work. Doesn't list main, master or the one you're in.
+function M.remove_worktrees(ctx)
+  local protected = { main = true, master = true }
+  local open = open_sessions()
+  local items, by_dir = {}, {}
+  for _, repo in ipairs(work_repos()) do
+    for _, worktree in ipairs(list_worktrees(repo)) do
+      local dir, branch = worktree.dir, worktree.branch
+      local folder = dir:match("[^/]+$")
+      local name = work_session_name(dir)
+      local in_work = dir:sub(1, #WORK + 1) == WORK .. "/"
+      local is_current = open[name] ~= nil and open[name] == ctx.session_id
+      if in_work and not is_current and not protected[folder] and not protected[branch or ""] then
+        worktree.repo, worktree.name = repo, name
+        by_dir[dir] = worktree
+        local subtitle = "~" .. dir:sub(#HOME + 1)
+        if branch ~= nil and branch:gsub("/", "-") ~= folder then
+          subtitle = subtitle .. " (branch " .. branch .. ")"
+        end
+        items[#items + 1] = {
+          id = dir,
+          title = name,
+          subtitle = subtitle,
+          icon = "branch",
+          detail = unsaved_work(dir) or (open[name] and "open") or nil,
+        }
+      end
+    end
+  end
+
+  local dirs = rex.ui.pick({
+    title = "Remove worktrees",
+    placeholder = "Filter",
+    confirm = "Move to Trash",
+    multiple = true,
+    items = items,
+  })
+
+  local kept = {}
+  for _, dir in ipairs(dirs or {}) do
+    -- Check again, because work may have changed while the list was open.
+    local problem = unsaved_work(dir) or remove_worktree(by_dir[dir])
+    if problem ~= nil then
+      kept[#kept + 1] = by_dir[dir].name .. " (" .. problem:gsub("%s+$", "") .. ")"
+    end
+  end
+  if #kept > 0 then error("Not removed: " .. table.concat(kept, ", "), 0) end
 end
 
 return M

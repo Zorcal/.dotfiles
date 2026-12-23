@@ -83,6 +83,13 @@ rex.action({
 })
 rex.bind("ctrl+a>g", "new_worktree")
 
+-- Remove worktrees (no shortcut, only in the command palette)
+rex.action({
+  name = "remove_worktrees",
+  title = "Remove Worktrees…",
+  run = functions.remove_worktrees,
+})
+
 -- Reload config
 rex.bind("ctrl+a>r", "client.config.reload")
 
