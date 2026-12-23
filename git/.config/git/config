@@ -5,16 +5,7 @@
 	defaultBranch = main
 [core]
     editor = nvim
-[color]
-    diff = auto
-    status = auto
-    branch = auto
-    interactive = auto
-    ui = true
-    pager = true
-    word-diff = color
-    algorithm = histogram
-    wordRegex = [A-Za-z0-9_]+|[^A-Za-z0-9_]
+    pager = delta
 [interactive]
     diffFilter = delta --color-only
 [delta]
@@ -23,7 +14,7 @@
     side-by-side = true
     line-numbers = true
 [merge]
-    conflictstyle = diff3
+    conflictstyle = zdiff3
 [rebase]
     autoStash = true
     autosquash = true
@@ -36,6 +27,9 @@
     rebase = true
 [branch]
     autoSetupMerge = simple
+    sort = -committerdate
+[commit]
+    verbose = true
 [rerere]
     enabled = false
 [remote]
@@ -43,23 +37,7 @@
 [url "https://github.com/"]
     insteadOf = git@github.com:
 [alias]
-    # List all aliases and trim the "alias." prefix.
-    alias = !git config --list | grep -E '^alias' | awk -F'.' '{print $2}'
-    # Print last commit.
-    last = log -1 HEAD --stat
-    # Delete all branches except for a select few common ones and the current branch.
-    nuke = !"bash -c \"git for-each-ref --format '%(refname:short)' refs/heads/ | grep -v master | grep -v main | grep -v stable | grep -v staging | grep -v trunk | grep -v develop | grep -v $(git rev-parse --abbrev-ref HEAD 2>/dev/null) | xargs git branch -D 2>/dev/null\""
-    # Undo all changes and remove all untracked files and dirs.
-    fuckit = !"bash -c 'git reset HEAD --hard ; git clean -f'"
     # Amend staged changes to previous commit.
     amend = commit --amend --no-edit --no-verify
-    # We always want colors for moved pieces.
-    diff = diff --color-moved=plain
-    # Always add in patch mode.
-    addp = "!f() { \
-    git add $@ -p; \
-    }; f"
-	rdiff = "!f() { if [ \"$#\" -eq 1 ]; then git diff origin/main...\"$1\"; elif [ \"$#\" -eq 2 ]; then git diff \"$1\"...\"$2\"; else echo \"usage: git rdiff <branch> | <base> <branch>\" >&2; return 2; fi; }; f"
-
 [pager]
 	diff = diffnav
