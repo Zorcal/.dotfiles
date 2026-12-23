@@ -1,11 +1,11 @@
 #!/bin/zsh
 
 # Set history size limits.
-export HISTSIZE=10000000
-export SAVEHIST=10000000
+HISTSIZE=10000000
+SAVEHIST=10000000
 
-# Store history in XDG data directory.
-export HISTFILE="$XDG_DATA_HOME/history"
+# Store history in XDG data directory. Not exported, so bash doesn't write to it.
+HISTFILE="$XDG_DATA_HOME/history"
 
 # Append to history file instead of overwriting it.
 setopt APPEND_HISTORY
