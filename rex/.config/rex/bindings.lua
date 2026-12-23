@@ -75,6 +75,14 @@ rex.action({
 })
 rex.bind("ctrl+a>e", "open_work_project")
 
+-- New worktree
+rex.action({
+  name = "new_worktree",
+  title = "New Worktree…",
+  run = functions.new_worktree,
+})
+rex.bind("ctrl+a>g", "new_worktree")
+
 -- Reload config
 rex.bind("ctrl+a>r", "client.config.reload")
 

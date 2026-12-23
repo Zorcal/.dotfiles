@@ -1,6 +1,7 @@
 local M = {}
 
 local HOME = os.getenv("HOME")
+local WORK = HOME .. "/Work"
 
 -- Closes the focused pane, or the tab when it has only one pane, or the session
 -- when that was its last tab. The only open session is kept, so Rex stays open.
@@ -51,8 +52,26 @@ local function open_sessions()
   return ids
 end
 
--- Lets you pick one of dirs, then switches to its session, creating it first
--- if it isn't open. name_for turns a directory into its session's name.
+-- Switches to the session called name, creating it in dir if it isn't open.
+local function open_session(name, dir)
+  local session_id = open_sessions()[name]
+  if session_id == nil then
+    local shell = rex.layout.block({
+      flavor = "com.superlogical.terminal.shell",
+      options = { cwd = dir },
+    })
+    local created, err = rex.call("session.create", {
+      label = name,
+      initial_windows = { { layout = shell } },
+    })
+    if err ~= nil then error(err, 0) end
+    session_id = created.session_id
+  end
+  rex.client.queue("session.select", { session_id = session_id })
+end
+
+-- Lets you pick one of dirs, then opens its session. name_for turns a directory
+-- into its session's name.
 local function pick_session(title, dirs, name_for)
   local open = open_sessions()
   local items = {}
@@ -68,23 +87,7 @@ local function pick_session(title, dirs, name_for)
   end
 
   local dir = rex.ui.pick({ title = title, placeholder = "Filter", items = items })
-  if dir == nil then return end
-
-  local name = name_for(dir)
-  local session_id = open_sessions()[name]
-  if session_id == nil then
-    local shell = rex.layout.block({
-      flavor = "com.superlogical.terminal.shell",
-      options = { cwd = dir },
-    })
-    local created, err = rex.call("session.create", {
-      label = name,
-      initial_windows = { { layout = shell } },
-    })
-    if err ~= nil then error(err, 0) end
-    session_id = created.session_id
-  end
-  rex.client.queue("session.select", { session_id = session_id })
+  if dir ~= nil then open_session(name_for(dir), dir) end
 end
 
 -- Opens a git repo in ~/Projects, or the nvim or Rex config.
@@ -106,19 +109,103 @@ function M.open_project()
   end)
 end
 
+-- Names ~/Work/repo repo and ~/Work/repo/branch repo_branch. A worktree outside
+-- ~/Work is named after its folder.
+local function work_session_name(dir)
+  local in_work = dir:sub(1, #WORK + 1) == WORK .. "/"
+  local name = in_work and dir:sub(#WORK + 2) or dir:match("[^/]+$")
+  return (name:gsub("[/.]", "_"))
+end
+
 -- Opens a git repo or worktree in ~/Work. Skips a repo's root folder when it has
--- a main worktree. ~/Work/repo is named repo, ~/Work/repo/branch is repo_branch.
+-- a main worktree.
 function M.open_work_project()
-  local root = HOME .. "/Work"
   local dirs = find_dirs({
-    "find", root, "-mindepth", "1", "-maxdepth", "2", "-type", "d",
+    "find", WORK, "-mindepth", "1", "-maxdepth", "2", "-type", "d",
     "-exec", "test", "-e", "{}/.git", ";",
     "!", "-exec", "test", "-d", "{}/main", ";", "-print",
   })
 
-  pick_session("Open work project", dirs, function(dir)
-    return (dir:sub(#root + 2):gsub("[/.]", "_"))
-  end)
+  pick_session("Open work project", dirs, work_session_name)
+end
+
+-- Runs git in dir and returns what it prints. Fails with git's own message.
+local function git(dir, ...)
+  local result, err = rex.exec({ "git", "-C", dir, ... }, {
+    timeout = 20,
+    env = { GIT_TERMINAL_PROMPT = "0" },
+  })
+  if result == nil then error(err, 0) end
+  if result.timed_out then error("git took too long", 0) end
+  if not result.ok then error(result.stderr, 0) end
+  return result.stdout
+end
+
+-- Returns whether repo has a ref, such as refs/heads/main.
+local function has_ref(repo, ref)
+  local found = git(repo, "for-each-ref", "--format=%(refname)", ref)
+  return ("\n" .. found):find("\n" .. ref .. "\n", 1, true) ~= nil
+end
+
+-- Returns the folder where branch is checked out, or nil.
+local function find_worktree(repo, branch)
+  local dir, found
+  for line in git(repo, "worktree", "list", "--porcelain"):gmatch("[^\n]+") do
+    dir = line:match("^worktree (.+)$") or dir
+    if line == "branch refs/heads/" .. branch then found = dir end
+    if line:find("^prunable") and found == dir then found = nil end -- folder is gone
+  end
+  return found
+end
+
+-- Asks for a repo in ~/Work and a branch, then opens the branch's worktree in its
+-- own session. Creates the worktree if needed, from the local branch, the branch
+-- on origin, or else as a new branch from origin's latest default branch.
+function M.new_worktree()
+  local items = {}
+  for _, repo in ipairs(find_dirs({
+    "find", WORK, "-mindepth", "2", "-maxdepth", "2", "-type", "d",
+    "(", "-name", ".bare", "-o", "-name", "?*.git", ")", "-print",
+  })) do
+    local project = repo:match("^(.*)/[^/]+$")
+    items[#items + 1] = {
+      id = repo,
+      title = project:match("[^/]+$"),
+      subtitle = "~" .. project:sub(#HOME + 1),
+      icon = "folder",
+    }
+  end
+
+  local repo = rex.ui.pick({ title = "New worktree", placeholder = "Repo", items = items })
+  if repo == nil then return end
+  local project = repo:match("^(.*)/[^/]+$")
+
+  local branch = rex.ui.input({
+    title = "New worktree in " .. project:match("[^/]+$"),
+    placeholder = "Branch",
+  })
+  branch = branch and branch:match("^%s*(.-)%s*$")
+  if branch == nil or branch == "" then return end
+  git(repo, "check-ref-format", "--branch", branch)
+
+  local dir = find_worktree(repo, branch)
+  if dir == nil then
+    dir = project .. "/" .. branch:gsub("/", "-")
+    if has_ref(repo, "refs/heads/" .. branch) then
+      git(repo, "worktree", "add", dir, branch)
+    else
+      -- Set here because a repo cloned with --bare doesn't fetch origin's branches.
+      local refspec = "remote.origin.fetch=+refs/heads/*:refs/remotes/origin/*"
+      git(repo, "-c", refspec, "fetch", "origin")
+      if has_ref(repo, "refs/remotes/origin/" .. branch) then
+        git(repo, "-c", refspec, "worktree", "add", "--track", "-b", branch, dir, "origin/" .. branch)
+      else
+        local default = git(repo, "symbolic-ref", "--short", "HEAD"):match("%S+")
+        git(repo, "worktree", "add", "--no-track", "-b", branch, dir, "origin/" .. default)
+      end
+    end
+  end
+  open_session(work_session_name(dir), dir)
 end
 
 return M
