@@ -13,7 +13,6 @@ export XDG_CACHE_HOME="$HOME/.cache"
 export XDG_STATE_HOME="$HOME/.local/state"
 
 # tool locations
-export NVM_DIR="$XDG_DATA_HOME/nvm"
 export VOLTA_HOME="$HOME/.volta"
 export GOPATH="$XDG_DATA_HOME/go"
 export CARGO_HOME="$XDG_DATA_HOME/cargo"
@@ -37,12 +36,9 @@ path=(
     "$HOME/.local/bin"
     "$HOME/.local/bin/scripts"
     "$XDG_DATA_HOME/go/bin"
-    "$XDG_DATA_HOME/bazelisk/bin"
     "$XDG_DATA_HOME/cargo/bin"
-    "$XDG_DATA_HOME/npm/bin"
     "$VOLTA_HOME/bin"
     "$BUN_INSTALL/bin"
-    "/opt/homebrew/share/google-cloud-sdk/bin"
     $path
 )
 

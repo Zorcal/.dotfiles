@@ -1,8 +1,5 @@
 #!/bin/zsh
 
-export _Z_CMD="j"
-export _Z_DATA=${XDG_DATA_HOME:-$HOME/.local/share}/z
-
 function zsh_source_file() {
     [ -f "$ZDOTDIR/$1" ] && source "$ZDOTDIR/$1"
 }
@@ -24,6 +21,5 @@ function zsh_add_plugin() {
     done
 }
 
-zsh_add_plugin "agkozak/zsh-z"
 zsh_add_plugin "zsh-users/zsh-autosuggestions"
 zsh_add_plugin "zsh-users/zsh-syntax-highlighting"

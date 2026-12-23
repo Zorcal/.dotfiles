@@ -40,9 +40,6 @@ function zle-line-init() {
 
 zle -N zle-line-init
 
-# Use beam cursor on shell startup.
-echo -ne '\e[5 q'
-
 # Restore beam cursor before commands execute.
 preexec() {
     echo -ne '\e[5 q'
